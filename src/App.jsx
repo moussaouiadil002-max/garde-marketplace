@@ -3,6 +3,7 @@ import {
   Stethoscope, Building2, ShieldCheck, Plus, TrendingUp, Users, Clock,
   BadgeCheck, CheckCircle2, XCircle, Star, Wallet, AlertCircle, FileCheck2, Loader2
 } from "lucide-react";
+import { supabase } from './supabase';
 
 const INK = "#0F1B2A";
 const INK_SOFT = "#16263B";
@@ -22,34 +23,18 @@ const COMMISSION_RATE = 0.15;
 
 // ---------- storage helpers ----------
 async function loadShared(key, fallback) {
-  try {
-    const res = await window.storage.get(key, true);
-    return res ? JSON.parse(res.value) : fallback;
-  } catch {
-    return fallback;
-  }
+  const { data } = await supabase.from('app_data').select('value').eq('key', key).maybeSingle();
+  return data ? data.value : fallback;
 }
 async function saveShared(key, value) {
-  try {
-    await window.storage.set(key, JSON.stringify(value), true);
-  } catch (e) {
-    console.error("Erreur de sauvegarde:", e);
-  }
+  await supabase.from('app_data').upsert({ key, value });
 }
 async function loadPersonal(key) {
-  try {
-    const res = await window.storage.get(key, false);
-    return res ? JSON.parse(res.value) : null;
-  } catch {
-    return null;
-  }
+  const raw = localStorage.getItem(key);
+  return raw ? JSON.parse(raw) : null;
 }
 async function savePersonal(key, value) {
-  try {
-    await window.storage.set(key, JSON.stringify(value), false);
-  } catch (e) {
-    console.error("Erreur de sauvegarde:", e);
-  }
+  localStorage.setItem(key, JSON.stringify(value));
 }
 
 function Logo() {
@@ -297,7 +282,9 @@ function ClinicSpace({ missions, updateMissions, doctors, verifications, updateV
   const completeMission = (missionId) => {
     updateMissions(missions.map(m => m.id === missionId ? { ...m, status: "terminée" } : m));
   };
-
+const deleteMission = (missionId) => {
+  updateMissions(missions.filter(m => m.id !== missionId));
+};
   return (
     <div style={{ maxWidth: 1180, margin: "0 auto", padding: "56px 24px" }}>
       <PageHeader icon={<Building2 size={20} color={VITAL} />} title="Espace Clinique" sub={myClinic} />
@@ -335,7 +322,10 @@ function ClinicSpace({ missions, updateMissions, doctors, verifications, updateV
                   <div style={{ color: PAPER, fontSize: "0.9rem", fontWeight: 500, display: "flex", alignItems: "center", gap: 6 }}>{d.name} <BadgeCheck size={14} color={VITAL} /></div>
                   <div style={{ color: TEXT_DIM, fontSize: "0.78rem", marginTop: 2 }}>{d.specialty} · {d.city}</div>
                 </div>
-                <div style={{ color: TEXT_DIM, fontSize: "0.78rem" }}>{d.rate} DH / mission</div>
+                <div style={{ color: TEXT_DIM, fontSize: "0.78rem", textAlign: "right" }}>
+  <div>{d.rate} DH / mission</div>
+  <div style={{ marginTop: 2 }}>{d.phone}</div>
+</div>
               </div>
             ))}
           </div>
@@ -373,12 +363,17 @@ function ClinicSpace({ missions, updateMissions, doctors, verifications, updateV
               </div>
             )}
             {m.status === "ouverte" && m.applicants.length === 0 && (
-              <div style={{ marginTop: 10, color: TEXT_DIM, fontSize: "0.78rem" }}>En attente de candidatures.</div>
-            )}
+  <div style={{ marginTop: 10, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+    <span style={{ color: TEXT_DIM, fontSize: "0.78rem" }}>En attente de candidatures.</span>
+    <button onClick={() => deleteMission(m.id)} style={{ background: "transparent", color: "#E07856", border: "1px solid #E07856", padding: "6px 12px", borderRadius: 4, fontSize: "0.78rem", cursor: "pointer" }}>Supprimer</button>
+  </div>
+)}
             {m.status === "pourvue" && (
               <div style={{ marginTop: 12, display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: `1px solid ${LINE}`, paddingTop: 12 }}>
                 <span style={{ color: VITAL, fontSize: "0.82rem" }}>Attribuée à {doctors.find(d => d.id === m.assignedTo)?.name || "—"}</span>
                 <button onClick={() => completeMission(m.id)} style={{ background: "transparent", color: PAPER, border: `1px solid ${LINE}`, padding: "6px 12px", borderRadius: 4, fontSize: "0.78rem", cursor: "pointer" }}>Marquer terminée</button>
+              <button onClick={() => deleteMission(m.id)} style={{ background: "transparent", color: "#E07856", border: "1px solid #E07856", padding: "6px 12px", borderRadius: 4, fontSize: "0.78rem", cursor: "pointer", marginLeft: 8 }}>Supprimer</button
+              >
               </div>
             )}
           </div>
@@ -390,15 +385,14 @@ function ClinicSpace({ missions, updateMissions, doctors, verifications, updateV
 
 // ---------------- DOCTOR ----------------
 function DoctorSpace({ missions, updateMissions, doctors, updateDoctors, verifications, updateVerifications, myDoctorId, setMyDoctorId }) {
-  const [form, setForm] = useState({ name: "", specialty: SPECIALTIES[0], city: "", rate: "" });
-  const [filterSpec, setFilterSpec] = useState("Toutes");
+  const [form, setForm] = useState({ name: "", specialty: SPECIALTIES[0], city: "", rate: "", phone: "" });
   const me = doctors.find(d => d.id === myDoctorId);
 
   if (!myDoctorId || !me) {
     const register = () => {
       if (!form.name || !form.city || !form.rate) return;
       const id = "d" + Date.now();
-      const doc = { id, name: form.name, specialty: form.specialty, city: form.city, rate: Number(form.rate), verified: false, missionsDone: 0 };
+      const doc = { id, name: form.name, specialty: form.specialty, city: form.city, rate: Number(form.rate), phone: form.phone, verified: false, missionsDone: 0 };
       updateDoctors([doc, ...doctors]);
       updateVerifications([{ id: "v" + Date.now(), type: "Médecin", name: form.name, specialty: form.specialty, submitted: new Date().toLocaleDateString("fr-FR"), doctorId: id }, ...verifications]);
       setMyDoctorId(id);
@@ -415,6 +409,7 @@ function DoctorSpace({ missions, updateMissions, doctors, updateDoctors, verific
           </Field>
           <Field label="Ville"><input value={form.city} onChange={e => setForm({ ...form, city: e.target.value })} placeholder="Ex. Rabat" style={inputStyle} /></Field>
           <Field label="Tarif habituel par mission (DH)"><input value={form.rate} onChange={e => setForm({ ...form, rate: e.target.value })} placeholder="Ex. 3000" style={inputStyle} type="number" /></Field>
+          <Field label="Téléphone"><input value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="Ex. 06 12 34 56 78" style={inputStyle} /></Field>
           <button onClick={register} style={{ background: VITAL, color: INK, border: "none", padding: "11px 20px", borderRadius: 4, fontWeight: 600, fontSize: "0.85rem", cursor: "pointer" }}>Créer mon profil</button>
           <p style={{ color: TEXT_DIM, fontSize: "0.78rem", marginTop: 14 }}>Votre profil sera visible aux cliniques une fois vérifié par l'équipe GARDE. (diplôme, inscription à l'Ordre, assurance RCP)</p>
         </Card>
@@ -548,6 +543,8 @@ function AdminSpace({ verifications, updateVerifications, doctors, updateDoctors
 // ---------------- APP ----------------
 export default function App() {
   const [view, setView] = useState("landing");
+  const [adminCode, setAdminCode] = useState("");
+const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [ready, setReady] = useState(false);
   const [doctors, setDoctors] = useState([]);
   const [missions, setMissions] = useState([]);
@@ -618,12 +615,31 @@ export default function App() {
             />
           )}
           {view === "admin" && (
-            <AdminSpace
-              verifications={verifications} updateVerifications={updateVerifications}
-              doctors={doctors} updateDoctors={updateDoctors}
-              missions={missions} transactions={transactions}
-            />
-          )}
+  adminUnlocked ? (
+    <AdminSpace
+      verifications={verifications} updateVerifications={updateVerifications}
+      doctors={doctors} updateDoctors={updateDoctors}
+      missions={missions} transactions={transactions}
+    />
+  ) : (
+    <div style={{ maxWidth: 400, margin: "0 auto", padding: "120px 24px", textAlign: "center" }}>
+      <h2 style={{ fontFamily: "Fraunces, serif", color: "#F2EFE6", fontSize: "1.4rem", marginBottom: 20 }}>Accès restreint</h2>
+      <input
+        type="password"
+        value={adminCode}
+        onChange={e => setAdminCode(e.target.value)}
+        placeholder="Code d'accès"
+        style={{ width: "100%", background: "#0F1B2A", border: "1px solid rgba(233,230,220,0.14)", borderRadius: 4, padding: "10px 12px", color: "#F2EFE6", marginBottom: 14 }}
+      />
+      <button
+        onClick={() => { if (adminCode === "Amrabat19521") setAdminUnlocked(true); }}
+        style={{ background: "#4FA98C", color: "#0F1B2A", border: "none", padding: "10px 20px", borderRadius: 4, fontWeight: 600, cursor: "pointer" }}
+      >
+        Entrer
+      </button>
+    </div>
+  )
+)}
         </>
       )}
       <footer style={{ borderTop: `1px solid ${LINE}`, padding: "28px 24px", color: TEXT_DIM, fontSize: "0.8rem", display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
